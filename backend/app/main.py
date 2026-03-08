@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
+import logging
+import time
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +20,8 @@ from app.services.chesscom import (
 )
 from app.services.parser import PlayerNotFoundError, parse_games_for_player
 
+logger = logging.getLogger("uvicorn.error")
+
 app = FastAPI(title="Chess Gap Analyzer API", version="0.4.0")
 
 origins = [origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()]
@@ -28,6 +32,22 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    start = time.monotonic()
+    logger.info("HTTP start %s %s", request.method, request.url.path)
+    response = await call_next(request)
+    elapsed_ms = int((time.monotonic() - start) * 1000)
+    logger.info(
+        "HTTP end %s %s -> %s (%d ms)",
+        request.method,
+        request.url.path,
+        response.status_code,
+        elapsed_ms,
+    )
+    return response
 
 
 @app.on_event("startup")

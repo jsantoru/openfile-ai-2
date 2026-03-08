@@ -1,3 +1,5 @@
+import logging
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -8,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models import EngineAnalysis, Game, Move, Player
+
+logger = logging.getLogger("uvicorn.error")
 
 
 class AnalysisError(Exception):
@@ -73,18 +77,29 @@ async def analyze_player_moves(
         move_ids.extend(moves_result.scalars().all())
 
     if not move_ids:
+        logger.info("Stockfish analysis skipped for %s: no parsed moves found", normalized)
         return AnalysisStats(total_moves=0)
 
     stats = AnalysisStats(total_moves=len(move_ids))
     depth_to_use = depth or settings.stockfish_depth
+
+    logger.info(
+        "Stockfish analysis started for %s: games=%d moves=%d depth=%d force_reanalyze=%s",
+        normalized,
+        len(games),
+        stats.total_moves,
+        depth_to_use,
+        force_reanalyze,
+    )
 
     try:
         _, engine = await chess.engine.popen_uci(settings.stockfish_path)
     except Exception as exc:
         raise AnalysisError(f"Unable to start Stockfish at {settings.stockfish_path}: {exc}") from exc
 
+    start = time.monotonic()
     try:
-        for move_id in move_ids:
+        for index, move_id in enumerate(move_ids, start=1):
             move = await db.get(Move, move_id)
             if move is None:
                 stats.skipped_moves += 1
@@ -149,11 +164,39 @@ async def analyze_player_moves(
                 move.analysis_error = str(exc)
                 move.analyzed_at = datetime.now(timezone.utc)
                 stats.failed_moves += 1
+                logger.exception("Stockfish analysis failed for move_id=%d", move_id)
 
             await db.flush()
+
+            if index % 100 == 0 or index == stats.total_moves:
+                elapsed = time.monotonic() - start
+                rate = index / elapsed if elapsed > 0 else 0
+                eta_seconds = int((stats.total_moves - index) / rate) if rate > 0 else None
+                logger.info(
+                    "Stockfish progress for %s: %d/%d analyzed=%d failed=%d skipped=%d elapsed=%.1fs eta=%ss",
+                    normalized,
+                    index,
+                    stats.total_moves,
+                    stats.analyzed_moves,
+                    stats.failed_moves,
+                    stats.skipped_moves,
+                    elapsed,
+                    eta_seconds,
+                )
 
         await db.commit()
     finally:
         await engine.quit()
+
+    total_elapsed = time.monotonic() - start
+    logger.info(
+        "Stockfish analysis finished for %s: analyzed=%d failed=%d skipped=%d total=%d elapsed=%.1fs",
+        normalized,
+        stats.analyzed_moves,
+        stats.failed_moves,
+        stats.skipped_moves,
+        stats.total_moves,
+        total_elapsed,
+    )
 
     return stats
