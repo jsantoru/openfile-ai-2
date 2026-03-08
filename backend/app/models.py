@@ -97,7 +97,7 @@ class Move(Base):
     analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     game: Mapped[Game] = relationship(back_populates="moves")
-    engine_analysis: Mapped["EngineAnalysis" | None] = relationship(
+    engine_analysis: Mapped["EngineAnalysis | None"] = relationship(
         back_populates="move",
         cascade="all, delete-orphan",
         uselist=False,
