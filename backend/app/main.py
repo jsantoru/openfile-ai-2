@@ -7,7 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db import check_db_connection, get_db, init_db
-from app.models import Game, ImportJob, Move, Player
+from app.models import EngineAnalysis, Game, ImportJob, Move, Player
+from app.services.analyzer import AnalysisError, AnalysisPlayerNotFoundError, analyze_player_moves
 from app.services.chesscom import (
     ChessComNotFoundError,
     create_import_job,
@@ -17,7 +18,7 @@ from app.services.chesscom import (
 )
 from app.services.parser import PlayerNotFoundError, parse_games_for_player
 
-app = FastAPI(title="Chess Gap Analyzer API", version="0.3.0")
+app = FastAPI(title="Chess Gap Analyzer API", version="0.4.0")
 
 origins = [origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()]
 app.add_middleware(
@@ -174,4 +175,70 @@ async def parse_summary(username: str, db: AsyncSession = Depends(get_db)) -> di
         "username": normalized,
         "parse_counts": parse_counts,
         "total_moves": total_moves,
+    }
+
+
+@app.post("/api/players/{username}/analyze")
+async def analyze_player(
+    username: str,
+    limit_games: int = Query(default=50, ge=1, le=1000),
+    force_reanalyze: bool = Query(default=False),
+    depth: int | None = Query(default=None, ge=8, le=24),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    try:
+        stats = await analyze_player_moves(db, username, limit_games, force_reanalyze, depth)
+    except AnalysisPlayerNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Player not found. Import and parse games first.") from exc
+    except AnalysisError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    return {
+        "username": username.lower(),
+        "total_moves": stats.total_moves,
+        "analyzed_moves": stats.analyzed_moves,
+        "failed_moves": stats.failed_moves,
+        "skipped_moves": stats.skipped_moves,
+        "depth": depth or settings.stockfish_depth,
+    }
+
+
+@app.get("/api/players/{username}/analysis-summary")
+async def analysis_summary(username: str, db: AsyncSession = Depends(get_db)) -> dict:
+    normalized = username.lower()
+    player_result = await db.execute(select(Player).where(Player.chesscom_username == normalized))
+    player = player_result.scalar_one_or_none()
+    if player is None:
+        raise HTTPException(status_code=404, detail="Player not found. Import and parse games first.")
+
+    status_result = await db.execute(
+        select(Move.analysis_status, func.count(Move.id))
+        .join(Game, Move.game_id == Game.id)
+        .where(Game.player_id == player.id)
+        .group_by(Move.analysis_status)
+    )
+    analysis_counts = {status or "unknown": count for status, count in status_result.all()}
+
+    class_result = await db.execute(
+        select(EngineAnalysis.classification, func.count(EngineAnalysis.id))
+        .join(Move, EngineAnalysis.move_id == Move.id)
+        .join(Game, Move.game_id == Game.id)
+        .where(Game.player_id == player.id)
+        .group_by(EngineAnalysis.classification)
+    )
+    classification_counts = {name: count for name, count in class_result.all()}
+
+    avg_cpl_result = await db.execute(
+        select(func.avg(EngineAnalysis.centipawn_loss))
+        .join(Move, EngineAnalysis.move_id == Move.id)
+        .join(Game, Move.game_id == Game.id)
+        .where(Game.player_id == player.id)
+    )
+    avg_cpl = avg_cpl_result.scalar_one()
+
+    return {
+        "username": normalized,
+        "analysis_counts": analysis_counts,
+        "classification_counts": classification_counts,
+        "average_centipawn_loss": float(avg_cpl) if avg_cpl is not None else None,
     }

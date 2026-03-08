@@ -29,7 +29,7 @@ async def check_db_connection() -> bool:
 
 
 async def init_db() -> None:
-    from app.models import Game, ImportJob, Move, Player  # noqa: F401
+    from app.models import EngineAnalysis, Game, ImportJob, Move, Player  # noqa: F401
 
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -40,3 +40,9 @@ async def init_db() -> None:
         await connection.execute(text("ALTER TABLE games ADD COLUMN IF NOT EXISTS parsed_at TIMESTAMPTZ"))
         await connection.execute(text("UPDATE games SET parse_status = 'pending' WHERE parse_status IS NULL"))
         await connection.execute(text("CREATE INDEX IF NOT EXISTS ix_games_parse_status ON games(parse_status)"))
+
+        await connection.execute(text("ALTER TABLE moves ADD COLUMN IF NOT EXISTS analysis_status VARCHAR(24)"))
+        await connection.execute(text("ALTER TABLE moves ADD COLUMN IF NOT EXISTS analysis_error TEXT"))
+        await connection.execute(text("ALTER TABLE moves ADD COLUMN IF NOT EXISTS analyzed_at TIMESTAMPTZ"))
+        await connection.execute(text("UPDATE moves SET analysis_status = 'pending' WHERE analysis_status IS NULL"))
+        await connection.execute(text("CREATE INDEX IF NOT EXISTS ix_moves_analysis_status ON moves(analysis_status)"))

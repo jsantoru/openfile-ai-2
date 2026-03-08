@@ -92,5 +92,30 @@ class Move(Base):
     fen_after: Mapped[str] = mapped_column(Text)
     clock_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     phase: Mapped[str] = mapped_column(String(16), index=True)
+    analysis_status: Mapped[str] = mapped_column(String(24), default="pending", index=True)
+    analysis_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    analyzed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     game: Mapped[Game] = relationship(back_populates="moves")
+    engine_analysis: Mapped["EngineAnalysis" | None] = relationship(
+        back_populates="move",
+        cascade="all, delete-orphan",
+        uselist=False,
+    )
+
+
+class EngineAnalysis(Base):
+    __tablename__ = "engine_analysis"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    move_id: Mapped[int] = mapped_column(ForeignKey("moves.id", ondelete="CASCADE"), unique=True, index=True)
+    best_uci: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    played_uci: Mapped[str] = mapped_column(String(16))
+    eval_before_cp: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    eval_after_cp: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    centipawn_loss: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    classification: Mapped[str] = mapped_column(String(16), index=True)
+    depth: Mapped[int] = mapped_column(Integer)
+    analyzed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+    move: Mapped[Move] = relationship(back_populates="engine_analysis")

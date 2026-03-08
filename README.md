@@ -7,6 +7,7 @@ Initial full-stack scaffold for a Chess.com improvement analyzer.
 - Backend: FastAPI
 - Database: Postgres
 - Runtime: Docker Compose
+- Engine: Stockfish (installed in backend container)
 
 ## Run
 ```bash
@@ -25,8 +26,10 @@ Then open:
 - `GET /api/imports/{import_id}`
 - `POST /api/players/{username}/parse?limit=250&force_reparse=false`
 - `GET /api/players/{username}/parse-summary`
+- `POST /api/players/{username}/analyze?limit_games=50&force_reanalyze=false&depth=15`
+- `GET /api/players/{username}/analysis-summary`
 
 ## Next feature targets
-- Integrate Stockfish worker pipeline
-- Compute aggregate weakness/trend metrics
-- Build first diagnostic dashboard pages
+- Background worker queue for async analysis jobs
+- Aggregate weakness/trend metrics by opening/phase/time control
+- Diagnostic dashboard pages with top recurring mistakes

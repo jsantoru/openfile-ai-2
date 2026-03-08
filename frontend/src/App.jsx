@@ -6,14 +6,18 @@ function App() {
   const [username, setUsername] = useState("");
   const [months, setMonths] = useState(12);
   const [parseLimit, setParseLimit] = useState(250);
+  const [analysisGames, setAnalysisGames] = useState(50);
   const [summary, setSummary] = useState(null);
   const [importResult, setImportResult] = useState(null);
   const [parseResult, setParseResult] = useState(null);
   const [parseSummary, setParseSummary] = useState(null);
+  const [analysisResult, setAnalysisResult] = useState(null);
+  const [analysisSummary, setAnalysisSummary] = useState(null);
   const [error, setError] = useState("");
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [loadingImport, setLoadingImport] = useState(false);
   const [loadingParse, setLoadingParse] = useState(false);
+  const [loadingAnalysis, setLoadingAnalysis] = useState(false);
 
   async function fetchSummary(event) {
     event.preventDefault();
@@ -97,12 +101,43 @@ function App() {
     }
   }
 
+  async function runAnalysis() {
+    setLoadingAnalysis(true);
+    setError("");
+    setAnalysisResult(null);
+
+    try {
+      const response = await fetch(
+        `${API_BASE}/api/players/${encodeURIComponent(username.trim())}/analyze?limit_games=${analysisGames}`,
+        { method: "POST" },
+      );
+
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload.detail || "Analysis request failed");
+      }
+
+      setAnalysisResult(await response.json());
+
+      const summaryResponse = await fetch(
+        `${API_BASE}/api/players/${encodeURIComponent(username.trim())}/analysis-summary`,
+      );
+      if (summaryResponse.ok) {
+        setAnalysisSummary(await summaryResponse.json());
+      }
+    } catch (fetchError) {
+      setError(fetchError.message || "Something went wrong");
+    } finally {
+      setLoadingAnalysis(false);
+    }
+  }
+
   return (
     <main className="container">
       <section className="card">
         <h1>Chess Gap Analyzer</h1>
         <p className="subtitle">
-          Enter a Chess.com username to import game history and parse PGN moves.
+          Enter a Chess.com username to import, parse, and run Stockfish analysis.
         </p>
 
         <form onSubmit={fetchSummary} className="form">
@@ -128,11 +163,7 @@ function App() {
             value={months}
             onChange={(event) => setMonths(Number(event.target.value || 1))}
           />
-          <button
-            type="button"
-            onClick={runImport}
-            disabled={loadingImport || !username.trim()}
-          >
+          <button type="button" onClick={runImport} disabled={loadingImport || !username.trim()}>
             {loadingImport ? "Importing..." : "Import Games"}
           </button>
         </div>
@@ -147,12 +178,23 @@ function App() {
             value={parseLimit}
             onChange={(event) => setParseLimit(Number(event.target.value || 1))}
           />
-          <button
-            type="button"
-            onClick={runParse}
-            disabled={loadingParse || !username.trim()}
-          >
+          <button type="button" onClick={runParse} disabled={loadingParse || !username.trim()}>
             {loadingParse ? "Parsing..." : "Parse PGNs"}
+          </button>
+        </div>
+
+        <div className="import-controls">
+          <label htmlFor="analysis-games">Games to analyze</label>
+          <input
+            id="analysis-games"
+            type="number"
+            min={1}
+            max={1000}
+            value={analysisGames}
+            onChange={(event) => setAnalysisGames(Number(event.target.value || 1))}
+          />
+          <button type="button" onClick={runAnalysis} disabled={loadingAnalysis || !username.trim()}>
+            {loadingAnalysis ? "Analyzing..." : "Run Stockfish"}
           </button>
         </div>
 
@@ -161,65 +203,63 @@ function App() {
         {summary && (
           <div className="result">
             <h2>Player Summary</h2>
-            <p>
-              <strong>Username:</strong> {summary.username}
-            </p>
+            <p><strong>Username:</strong> {summary.username}</p>
             <p>
               <strong>Profile:</strong>{" "}
-              <a href={summary.url} target="_blank" rel="noreferrer">
-                {summary.url}
-              </a>
+              <a href={summary.url} target="_blank" rel="noreferrer">{summary.url}</a>
             </p>
-            <p>
-              <strong>Archives found:</strong> {summary.archive_count}
-            </p>
-            <p>
-              <strong>Latest archive:</strong> {summary.latest_archive || "N/A"}
-            </p>
+            <p><strong>Archives found:</strong> {summary.archive_count}</p>
+            <p><strong>Latest archive:</strong> {summary.latest_archive || "N/A"}</p>
           </div>
         )}
 
         {importResult && (
           <div className="result">
             <h2>Import Result</h2>
-            <p>
-              <strong>Import ID:</strong> {importResult.import_id}
-            </p>
-            <p>
-              <strong>Archives processed:</strong> {importResult.processed_archives} / {importResult.archive_count}
-            </p>
-            <p>
-              <strong>Games inserted:</strong> {importResult.inserted_games}
-            </p>
-            <p>
-              <strong>Games updated:</strong> {importResult.updated_games}
-            </p>
+            <p><strong>Import ID:</strong> {importResult.import_id}</p>
+            <p><strong>Archives processed:</strong> {importResult.processed_archives} / {importResult.archive_count}</p>
+            <p><strong>Games inserted:</strong> {importResult.inserted_games}</p>
+            <p><strong>Games updated:</strong> {importResult.updated_games}</p>
           </div>
         )}
 
         {parseResult && (
           <div className="result">
             <h2>Parse Result</h2>
-            <p>
-              <strong>Games parsed:</strong> {parseResult.parsed_games} / {parseResult.total_games}
-            </p>
-            <p>
-              <strong>Failed games:</strong> {parseResult.failed_games}
-            </p>
-            <p>
-              <strong>Moves extracted:</strong> {parseResult.total_moves}
-            </p>
+            <p><strong>Games parsed:</strong> {parseResult.parsed_games} / {parseResult.total_games}</p>
+            <p><strong>Failed games:</strong> {parseResult.failed_games}</p>
+            <p><strong>Moves extracted:</strong> {parseResult.total_moves}</p>
           </div>
         )}
 
         {parseSummary && (
           <div className="result">
             <h2>Parse Summary</h2>
+            <p><strong>Total moves in DB:</strong> {parseSummary.total_moves}</p>
+            <p><strong>Status counts:</strong> {JSON.stringify(parseSummary.parse_counts)}</p>
+          </div>
+        )}
+
+        {analysisResult && (
+          <div className="result">
+            <h2>Analysis Result</h2>
+            <p><strong>Moves analyzed:</strong> {analysisResult.analyzed_moves} / {analysisResult.total_moves}</p>
+            <p><strong>Moves failed:</strong> {analysisResult.failed_moves}</p>
+            <p><strong>Moves skipped:</strong> {analysisResult.skipped_moves}</p>
+            <p><strong>Depth:</strong> {analysisResult.depth}</p>
+          </div>
+        )}
+
+        {analysisSummary && (
+          <div className="result">
+            <h2>Analysis Summary</h2>
+            <p><strong>Analysis status counts:</strong> {JSON.stringify(analysisSummary.analysis_counts)}</p>
+            <p><strong>Move classifications:</strong> {JSON.stringify(analysisSummary.classification_counts)}</p>
             <p>
-              <strong>Total moves in DB:</strong> {parseSummary.total_moves}
-            </p>
-            <p>
-              <strong>Status counts:</strong> {JSON.stringify(parseSummary.parse_counts)}
+              <strong>Average CPL:</strong>{" "}
+              {analysisSummary.average_centipawn_loss === null
+                ? "N/A"
+                : analysisSummary.average_centipawn_loss.toFixed(2)}
             </p>
           </div>
         )}
