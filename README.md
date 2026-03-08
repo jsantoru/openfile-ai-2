@@ -23,9 +23,10 @@ Then open:
 - `GET /api/chesscom/{username}/summary`
 - `POST /api/chesscom/{username}/import?months=12`
 - `GET /api/imports/{import_id}`
+- `POST /api/players/{username}/parse?limit=250&force_reparse=false`
+- `GET /api/players/{username}/parse-summary`
 
 ## Next feature targets
-- Parse PGNs and persist normalized move records
 - Integrate Stockfish worker pipeline
 - Compute aggregate weakness/trend metrics
 - Build first diagnostic dashboard pages

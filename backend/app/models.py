@@ -67,5 +67,30 @@ class Game(Base):
     player_rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
     opponent_username: Mapped[str | None] = mapped_column(String(64), nullable=True)
     opponent_rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    parse_status: Mapped[str] = mapped_column(String(24), default="pending", index=True)
+    parse_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    parsed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     player: Mapped[Player] = relationship(back_populates="games")
+    moves: Mapped[list["Move"]] = relationship(back_populates="game", cascade="all, delete-orphan")
+
+
+class Move(Base):
+    __tablename__ = "moves"
+    __table_args__ = (
+        UniqueConstraint("game_id", "ply", name="uq_moves_game_ply"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    game_id: Mapped[int] = mapped_column(ForeignKey("games.id", ondelete="CASCADE"), index=True)
+    ply: Mapped[int] = mapped_column(Integer, index=True)
+    move_number: Mapped[int] = mapped_column(Integer, index=True)
+    turn: Mapped[str] = mapped_column(String(5))
+    san: Mapped[str] = mapped_column(String(32))
+    uci: Mapped[str] = mapped_column(String(16))
+    fen_before: Mapped[str] = mapped_column(Text)
+    fen_after: Mapped[str] = mapped_column(Text)
+    clock_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    phase: Mapped[str] = mapped_column(String(16), index=True)
+
+    game: Mapped[Game] = relationship(back_populates="moves")

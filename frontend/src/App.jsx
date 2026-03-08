@@ -5,11 +5,15 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
 function App() {
   const [username, setUsername] = useState("");
   const [months, setMonths] = useState(12);
+  const [parseLimit, setParseLimit] = useState(250);
   const [summary, setSummary] = useState(null);
   const [importResult, setImportResult] = useState(null);
+  const [parseResult, setParseResult] = useState(null);
+  const [parseSummary, setParseSummary] = useState(null);
   const [error, setError] = useState("");
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [loadingImport, setLoadingImport] = useState(false);
+  const [loadingParse, setLoadingParse] = useState(false);
 
   async function fetchSummary(event) {
     event.preventDefault();
@@ -61,12 +65,44 @@ function App() {
     }
   }
 
+  async function runParse() {
+    setLoadingParse(true);
+    setError("");
+    setParseResult(null);
+
+    try {
+      const parseResponse = await fetch(
+        `${API_BASE}/api/players/${encodeURIComponent(username.trim())}/parse?limit=${parseLimit}`,
+        { method: "POST" },
+      );
+
+      if (!parseResponse.ok) {
+        const payload = await parseResponse.json().catch(() => ({}));
+        throw new Error(payload.detail || "Parse request failed");
+      }
+
+      const parsePayload = await parseResponse.json();
+      setParseResult(parsePayload);
+
+      const summaryResponse = await fetch(
+        `${API_BASE}/api/players/${encodeURIComponent(username.trim())}/parse-summary`,
+      );
+      if (summaryResponse.ok) {
+        setParseSummary(await summaryResponse.json());
+      }
+    } catch (fetchError) {
+      setError(fetchError.message || "Something went wrong");
+    } finally {
+      setLoadingParse(false);
+    }
+  }
+
   return (
     <main className="container">
       <section className="card">
         <h1>Chess Gap Analyzer</h1>
         <p className="subtitle">
-          Enter a Chess.com username to import game history and begin weakness analysis.
+          Enter a Chess.com username to import game history and parse PGN moves.
         </p>
 
         <form onSubmit={fetchSummary} className="form">
@@ -98,6 +134,25 @@ function App() {
             disabled={loadingImport || !username.trim()}
           >
             {loadingImport ? "Importing..." : "Import Games"}
+          </button>
+        </div>
+
+        <div className="import-controls">
+          <label htmlFor="parse-limit">Games to parse</label>
+          <input
+            id="parse-limit"
+            type="number"
+            min={1}
+            max={5000}
+            value={parseLimit}
+            onChange={(event) => setParseLimit(Number(event.target.value || 1))}
+          />
+          <button
+            type="button"
+            onClick={runParse}
+            disabled={loadingParse || !username.trim()}
+          >
+            {loadingParse ? "Parsing..." : "Parse PGNs"}
           </button>
         </div>
 
@@ -138,6 +193,33 @@ function App() {
             </p>
             <p>
               <strong>Games updated:</strong> {importResult.updated_games}
+            </p>
+          </div>
+        )}
+
+        {parseResult && (
+          <div className="result">
+            <h2>Parse Result</h2>
+            <p>
+              <strong>Games parsed:</strong> {parseResult.parsed_games} / {parseResult.total_games}
+            </p>
+            <p>
+              <strong>Failed games:</strong> {parseResult.failed_games}
+            </p>
+            <p>
+              <strong>Moves extracted:</strong> {parseResult.total_moves}
+            </p>
+          </div>
+        )}
+
+        {parseSummary && (
+          <div className="result">
+            <h2>Parse Summary</h2>
+            <p>
+              <strong>Total moves in DB:</strong> {parseSummary.total_moves}
+            </p>
+            <p>
+              <strong>Status counts:</strong> {JSON.stringify(parseSummary.parse_counts)}
             </p>
           </div>
         )}

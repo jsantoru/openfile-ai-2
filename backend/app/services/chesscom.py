@@ -65,6 +65,9 @@ def _extract_game_payload(game: dict, username: str) -> dict:
         "player_rating": player_rating,
         "opponent_username": opponent_username,
         "opponent_rating": opponent_rating,
+        "parse_status": "pending",
+        "parse_error": None,
+        "parsed_at": None,
     }
 
 

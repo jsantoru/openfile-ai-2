@@ -4,3 +4,4 @@ sqlalchemy==2.0.43
 asyncpg==0.30.0
 httpx==0.28.1
 pydantic-settings==2.10.1
+python-chess==1.999

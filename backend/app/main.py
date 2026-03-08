@@ -2,12 +2,12 @@ from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db import check_db_connection, get_db, init_db
-from app.models import ImportJob
+from app.models import Game, ImportJob, Move, Player
 from app.services.chesscom import (
     ChessComNotFoundError,
     create_import_job,
@@ -15,8 +15,9 @@ from app.services.chesscom import (
     ingest_archives,
     upsert_player,
 )
+from app.services.parser import PlayerNotFoundError, parse_games_for_player
 
-app = FastAPI(title="Chess Gap Analyzer API", version="0.2.0")
+app = FastAPI(title="Chess Gap Analyzer API", version="0.3.0")
 
 origins = [origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()]
 app.add_middleware(
@@ -127,4 +128,50 @@ async def get_import_status(import_id: int, db: AsyncSession = Depends(get_db)) 
         "started_at": job.started_at.isoformat() if job.started_at else None,
         "completed_at": job.completed_at.isoformat() if job.completed_at else None,
         "error": job.error,
+    }
+
+
+@app.post("/api/players/{username}/parse")
+async def parse_player_games(
+    username: str,
+    limit: int = Query(default=250, ge=1, le=5000),
+    force_reparse: bool = Query(default=False),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    try:
+        stats = await parse_games_for_player(db, username, limit, force_reparse)
+    except PlayerNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Player not found. Import games first.") from exc
+
+    return {
+        "username": username.lower(),
+        "total_games": stats.total_games,
+        "parsed_games": stats.parsed_games,
+        "failed_games": stats.failed_games,
+        "total_moves": stats.total_moves,
+    }
+
+
+@app.get("/api/players/{username}/parse-summary")
+async def parse_summary(username: str, db: AsyncSession = Depends(get_db)) -> dict:
+    normalized = username.lower()
+    player_result = await db.execute(select(Player).where(Player.chesscom_username == normalized))
+    player = player_result.scalar_one_or_none()
+    if player is None:
+        raise HTTPException(status_code=404, detail="Player not found. Import games first.")
+
+    games_result = await db.execute(
+        select(Game.parse_status, func.count(Game.id)).where(Game.player_id == player.id).group_by(Game.parse_status)
+    )
+    parse_counts = {status or "unknown": count for status, count in games_result.all()}
+
+    move_result = await db.execute(
+        select(func.count(Move.id)).join(Game, Move.game_id == Game.id).where(Game.player_id == player.id)
+    )
+    total_moves = move_result.scalar_one() or 0
+
+    return {
+        "username": normalized,
+        "parse_counts": parse_counts,
+        "total_moves": total_moves,
     }

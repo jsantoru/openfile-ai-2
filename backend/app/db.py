@@ -29,7 +29,14 @@ async def check_db_connection() -> bool:
 
 
 async def init_db() -> None:
-    from app.models import Game, ImportJob, Player  # noqa: F401
+    from app.models import Game, ImportJob, Move, Player  # noqa: F401
 
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+
+        # Temporary bootstrap migrations before Alembic is introduced.
+        await connection.execute(text("ALTER TABLE games ADD COLUMN IF NOT EXISTS parse_status VARCHAR(24)"))
+        await connection.execute(text("ALTER TABLE games ADD COLUMN IF NOT EXISTS parse_error TEXT"))
+        await connection.execute(text("ALTER TABLE games ADD COLUMN IF NOT EXISTS parsed_at TIMESTAMPTZ"))
+        await connection.execute(text("UPDATE games SET parse_status = 'pending' WHERE parse_status IS NULL"))
+        await connection.execute(text("CREATE INDEX IF NOT EXISTS ix_games_parse_status ON games(parse_status)"))
