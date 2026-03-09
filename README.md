@@ -24,12 +24,17 @@ Then open:
 - `GET /api/chesscom/{username}/summary`
 - `POST /api/chesscom/{username}/import?months=12`
 - `GET /api/imports/{import_id}`
+- `GET /api/players/{username}/snapshot`
 - `POST /api/players/{username}/parse?limit=250&force_reparse=false`
 - `GET /api/players/{username}/parse-summary`
 - `POST /api/players/{username}/analyze?limit_games=50&force_reanalyze=false&depth=15`
 - `GET /api/players/{username}/analysis-summary`
+- `GET /api/players/{username}/overview`
+- `GET /api/players/{username}/openings?min_games=5&limit=20`
+- `GET /api/players/{username}/trends?limit_games=100`
+- `GET /api/players/{username}/blunders?limit=50`
 
 ## Next feature targets
+- Wire new aggregate endpoints into dashboard visuals
 - Background worker queue for async analysis jobs
-- Aggregate weakness/trend metrics by opening/phase/time control
-- Diagnostic dashboard pages with top recurring mistakes
+- Add weekly/monthly trend rollups and training recommendations

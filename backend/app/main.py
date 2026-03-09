@@ -4,7 +4,7 @@ import time
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import desc, func, select
+from sqlalchemy import case, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -365,4 +365,235 @@ async def analysis_summary(username: str, db: AsyncSession = Depends(get_db)) ->
         "analysis_counts": analysis_counts,
         "classification_counts": classification_counts,
         "average_centipawn_loss": float(avg_cpl) if avg_cpl is not None else None,
+    }
+@app.get("/api/players/{username}/overview")
+async def player_overview(username: str, db: AsyncSession = Depends(get_db)) -> dict:
+    normalized = username.lower()
+    player_result = await db.execute(select(Player).where(Player.chesscom_username == normalized))
+    player = player_result.scalar_one_or_none()
+    if player is None:
+        raise HTTPException(status_code=404, detail="Player not found. Import and parse games first.")
+
+    games_count_result = await db.execute(select(func.count(Game.id)).where(Game.player_id == player.id))
+    games_count = games_count_result.scalar_one() or 0
+
+    analyzed_moves_result = await db.execute(
+        select(func.count(EngineAnalysis.id))
+        .join(Move, EngineAnalysis.move_id == Move.id)
+        .join(Game, Move.game_id == Game.id)
+        .where(Game.player_id == player.id)
+    )
+    analyzed_moves = analyzed_moves_result.scalar_one() or 0
+
+    avg_cpl_result = await db.execute(
+        select(func.avg(EngineAnalysis.centipawn_loss))
+        .join(Move, EngineAnalysis.move_id == Move.id)
+        .join(Game, Move.game_id == Game.id)
+        .where(Game.player_id == player.id)
+    )
+    avg_cpl = avg_cpl_result.scalar_one()
+
+    by_phase_result = await db.execute(
+        select(Move.phase, func.count(EngineAnalysis.id), func.avg(EngineAnalysis.centipawn_loss))
+        .join(EngineAnalysis, EngineAnalysis.move_id == Move.id)
+        .join(Game, Move.game_id == Game.id)
+        .where(Game.player_id == player.id)
+        .group_by(Move.phase)
+    )
+    phase_stats = [
+        {
+            "phase": phase,
+            "moves": count,
+            "average_cpl": float(phase_avg) if phase_avg is not None else None,
+        }
+        for phase, count, phase_avg in by_phase_result.all()
+    ]
+
+    by_color_result = await db.execute(
+        select(Game.player_color, func.count(Game.id))
+        .where(Game.player_id == player.id)
+        .group_by(Game.player_color)
+    )
+    color_counts = {color or "unknown": count for color, count in by_color_result.all()}
+
+    class_result = await db.execute(
+        select(EngineAnalysis.classification, func.count(EngineAnalysis.id))
+        .join(Move, EngineAnalysis.move_id == Move.id)
+        .join(Game, Move.game_id == Game.id)
+        .where(Game.player_id == player.id)
+        .group_by(EngineAnalysis.classification)
+    )
+    classification_counts = {name: count for name, count in class_result.all()}
+
+    return {
+        "username": normalized,
+        "games": games_count,
+        "analyzed_moves": analyzed_moves,
+        "average_cpl": float(avg_cpl) if avg_cpl is not None else None,
+        "color_counts": color_counts,
+        "classification_counts": classification_counts,
+        "phase_stats": phase_stats,
+    }
+
+
+@app.get("/api/players/{username}/openings")
+async def player_openings(
+    username: str,
+    min_games: int = Query(default=5, ge=1, le=200),
+    limit: int = Query(default=20, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    normalized = username.lower()
+    player_result = await db.execute(select(Player).where(Player.chesscom_username == normalized))
+    player = player_result.scalar_one_or_none()
+    if player is None:
+        raise HTTPException(status_code=404, detail="Player not found. Import and parse games first.")
+
+    opening_result = await db.execute(
+        select(
+            Game.eco,
+            Game.player_color,
+            func.count(func.distinct(Game.id)).label("games"),
+            func.avg(EngineAnalysis.centipawn_loss).label("avg_cpl"),
+            func.sum(case((EngineAnalysis.classification == "blunder", 1), else_=0)).label("blunders"),
+        )
+        .join(Move, Move.game_id == Game.id)
+        .join(EngineAnalysis, EngineAnalysis.move_id == Move.id)
+        .where(Game.player_id == player.id)
+        .group_by(Game.eco, Game.player_color)
+        .having(func.count(func.distinct(Game.id)) >= min_games)
+        .order_by(desc(func.avg(EngineAnalysis.centipawn_loss)))
+        .limit(limit)
+    )
+
+    rows = []
+    for eco, color, games, avg_cpl, blunders in opening_result.all():
+        rows.append(
+            {
+                "eco": eco or "Unknown",
+                "color": color or "unknown",
+                "games": games,
+                "average_cpl": float(avg_cpl) if avg_cpl is not None else None,
+                "blunders": int(blunders or 0),
+            }
+        )
+
+    return {
+        "username": normalized,
+        "min_games": min_games,
+        "openings": rows,
+    }
+
+
+@app.get("/api/players/{username}/trends")
+async def player_trends(
+    username: str,
+    limit_games: int = Query(default=100, ge=10, le=500),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    normalized = username.lower()
+    player_result = await db.execute(select(Player).where(Player.chesscom_username == normalized))
+    player = player_result.scalar_one_or_none()
+    if player is None:
+        raise HTTPException(status_code=404, detail="Player not found. Import and parse games first.")
+
+    games_result = await db.execute(
+        select(Game.id, Game.played_at, Game.time_class, Game.player_result, Game.eco)
+        .where(Game.player_id == player.id)
+        .order_by(desc(Game.played_at).nullslast(), desc(Game.id))
+        .limit(limit_games)
+    )
+    games = games_result.all()
+
+    trend_rows = []
+    for game_id, played_at, time_class, player_result_value, eco in reversed(games):
+        metrics_result = await db.execute(
+            select(
+                func.count(EngineAnalysis.id),
+                func.avg(EngineAnalysis.centipawn_loss),
+                func.sum(case((EngineAnalysis.classification == "blunder", 1), else_=0)),
+            )
+            .join(Move, EngineAnalysis.move_id == Move.id)
+            .where(Move.game_id == game_id)
+        )
+        analyzed_moves, avg_cpl, blunders = metrics_result.one()
+        trend_rows.append(
+            {
+                "game_id": game_id,
+                "played_at": played_at.isoformat() if played_at else None,
+                "time_class": time_class,
+                "result": player_result_value,
+                "eco": eco,
+                "analyzed_moves": int(analyzed_moves or 0),
+                "average_cpl": float(avg_cpl) if avg_cpl is not None else None,
+                "blunders": int(blunders or 0),
+            }
+        )
+
+    return {
+        "username": normalized,
+        "games": trend_rows,
+    }
+
+
+@app.get("/api/players/{username}/blunders")
+async def player_blunders(
+    username: str,
+    limit: int = Query(default=50, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    normalized = username.lower()
+    player_result = await db.execute(select(Player).where(Player.chesscom_username == normalized))
+    player = player_result.scalar_one_or_none()
+    if player is None:
+        raise HTTPException(status_code=404, detail="Player not found. Import and parse games first.")
+
+    blunder_result = await db.execute(
+        select(
+            Game.id,
+            Game.played_at,
+            Game.eco,
+            Move.ply,
+            Move.san,
+            Move.phase,
+            EngineAnalysis.centipawn_loss,
+            EngineAnalysis.best_uci,
+            EngineAnalysis.played_uci,
+        )
+        .join(Move, Move.game_id == Game.id)
+        .join(EngineAnalysis, EngineAnalysis.move_id == Move.id)
+        .where(Game.player_id == player.id, EngineAnalysis.classification == "blunder")
+        .order_by(desc(Game.played_at).nullslast(), desc(Move.ply))
+        .limit(limit)
+    )
+
+    blunders = [
+        {
+            "game_id": game_id,
+            "played_at": played_at.isoformat() if played_at else None,
+            "eco": eco,
+            "ply": ply,
+            "san": san,
+            "phase": phase,
+            "centipawn_loss": cpl,
+            "best_uci": best_uci,
+            "played_uci": played_uci,
+        }
+        for game_id, played_at, eco, ply, san, phase, cpl, best_uci, played_uci in blunder_result.all()
+    ]
+
+    phase_result = await db.execute(
+        select(Move.phase, func.count(EngineAnalysis.id))
+        .join(EngineAnalysis, EngineAnalysis.move_id == Move.id)
+        .join(Game, Move.game_id == Game.id)
+        .where(Game.player_id == player.id, EngineAnalysis.classification == "blunder")
+        .group_by(Move.phase)
+        .order_by(desc(func.count(EngineAnalysis.id)))
+    )
+    blunders_by_phase = [{"phase": phase, "count": count} for phase, count in phase_result.all()]
+
+    return {
+        "username": normalized,
+        "blunders_by_phase": blunders_by_phase,
+        "recent_blunders": blunders,
     }

@@ -23,11 +23,16 @@ function App() {
   const [parseSummary, setParseSummary] = useState(null);
   const [analysisResult, setAnalysisResult] = useState(null);
   const [analysisSummary, setAnalysisSummary] = useState(null);
+  const [overview, setOverview] = useState(null);
+  const [openings, setOpenings] = useState(null);
+  const [trends, setTrends] = useState(null);
+  const [blunders, setBlunders] = useState(null);
   const [error, setError] = useState("");
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [loadingImport, setLoadingImport] = useState(false);
   const [loadingParse, setLoadingParse] = useState(false);
   const [loadingAnalysis, setLoadingAnalysis] = useState(false);
+  const [loadingMetrics, setLoadingMetrics] = useState(false);
 
   const hasUsername = Boolean(username.trim());
 
@@ -42,6 +47,32 @@ function App() {
     setParseSummary(snapshot.parse_summary || null);
     setAnalysisResult(snapshot.analysis_result || null);
     setAnalysisSummary(snapshot.analysis_summary || null);
+  }
+
+  async function loadMilestoneDMetrics(targetUsername) {
+    setLoadingMetrics(true);
+    try {
+      const encoded = encodeURIComponent(targetUsername.trim());
+      const [overviewRes, openingsRes, trendsRes, blundersRes] = await Promise.all([
+        fetch(`${API_BASE}/api/players/${encoded}/overview`),
+        fetch(`${API_BASE}/api/players/${encoded}/openings?min_games=2&limit=10`),
+        fetch(`${API_BASE}/api/players/${encoded}/trends?limit_games=25`),
+        fetch(`${API_BASE}/api/players/${encoded}/blunders?limit=25`),
+      ]);
+
+      if (!overviewRes.ok || !openingsRes.ok || !trendsRes.ok || !blundersRes.ok) {
+        throw new Error("Failed to load one or more metrics endpoints");
+      }
+
+      setOverview(await overviewRes.json());
+      setOpenings(await openingsRes.json());
+      setTrends(await trendsRes.json());
+      setBlunders(await blundersRes.json());
+    } catch (metricsError) {
+      setError(metricsError.message || "Could not load metrics");
+    } finally {
+      setLoadingMetrics(false);
+    }
   }
 
   useEffect(() => {
@@ -62,6 +93,7 @@ function App() {
         }
 
         applySnapshot(await response.json());
+        await loadMilestoneDMetrics(DEFAULT_USERNAME);
       } catch (preloadError) {
         setError(preloadError.message || "Could not preload user snapshot");
       } finally {
@@ -272,6 +304,15 @@ function App() {
             </div>
           </div>
 
+          <button
+            type="button"
+            className="metrics-btn"
+            onClick={() => loadMilestoneDMetrics(username)}
+            disabled={loadingMetrics || !hasUsername}
+          >
+            {loadingMetrics ? "Loading Metrics..." : "Load Metrics (Milestone D)"}
+          </button>
+
           {error && <div className="error-banner">{error}</div>}
         </section>
 
@@ -352,6 +393,25 @@ function App() {
             ) : (
               <p className="empty">Run Stockfish analysis to score move quality.</p>
             )}
+          </article>
+        </section>
+
+        <section className="results-grid">
+          <article className="panel">
+            <h2>Overview (Raw)</h2>
+            <pre className="json-block">{overview ? JSON.stringify(overview, null, 2) : "No data loaded."}</pre>
+          </article>
+          <article className="panel">
+            <h2>Openings (Raw)</h2>
+            <pre className="json-block">{openings ? JSON.stringify(openings, null, 2) : "No data loaded."}</pre>
+          </article>
+          <article className="panel">
+            <h2>Trends (Raw)</h2>
+            <pre className="json-block">{trends ? JSON.stringify(trends, null, 2) : "No data loaded."}</pre>
+          </article>
+          <article className="panel">
+            <h2>Blunders (Raw)</h2>
+            <pre className="json-block">{blunders ? JSON.stringify(blunders, null, 2) : "No data loaded."}</pre>
           </article>
         </section>
       </main>
