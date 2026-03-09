@@ -1,12 +1,22 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "";
+const DEFAULT_USERNAME = "joeytw0shoes";
+
+function StatRow({ label, value }) {
+  return (
+    <div className="stat-row">
+      <span>{label}</span>
+      <strong>{value}</strong>
+    </div>
+  );
+}
 
 function App() {
-  const [username, setUsername] = useState("");
+  const [username, setUsername] = useState(DEFAULT_USERNAME);
   const [months, setMonths] = useState(12);
   const [parseLimit, setParseLimit] = useState(250);
-  const [analysisGames, setAnalysisGames] = useState(50);
+  const [analysisGames, setAnalysisGames] = useState(5);
   const [summary, setSummary] = useState(null);
   const [importResult, setImportResult] = useState(null);
   const [parseResult, setParseResult] = useState(null);
@@ -18,6 +28,49 @@ function App() {
   const [loadingImport, setLoadingImport] = useState(false);
   const [loadingParse, setLoadingParse] = useState(false);
   const [loadingAnalysis, setLoadingAnalysis] = useState(false);
+
+  const hasUsername = Boolean(username.trim());
+
+  function applySnapshot(snapshot) {
+    if (!snapshot) {
+      return;
+    }
+
+    setSummary(snapshot.summary || null);
+    setImportResult(snapshot.import_result || null);
+    setParseResult(snapshot.parse_result || null);
+    setParseSummary(snapshot.parse_summary || null);
+    setAnalysisResult(snapshot.analysis_result || null);
+    setAnalysisSummary(snapshot.analysis_summary || null);
+  }
+
+  useEffect(() => {
+    async function preloadFromDatabase() {
+      setLoadingSummary(true);
+      try {
+        const response = await fetch(
+          `${API_BASE}/api/players/${encodeURIComponent(DEFAULT_USERNAME)}/snapshot`,
+        );
+
+        if (response.status === 404) {
+          return;
+        }
+
+        if (!response.ok) {
+          const payload = await response.json().catch(() => ({}));
+          throw new Error(payload.detail || "Snapshot preload failed");
+        }
+
+        applySnapshot(await response.json());
+      } catch (preloadError) {
+        setError(preloadError.message || "Could not preload user snapshot");
+      } finally {
+        setLoadingSummary(false);
+      }
+    }
+
+    preloadFromDatabase();
+  }, []);
 
   async function fetchSummary(event) {
     event.preventDefault();
@@ -35,8 +88,7 @@ function App() {
         throw new Error(payload.detail || "Summary request failed");
       }
 
-      const payload = await response.json();
-      setSummary(payload);
+      setSummary(await response.json());
     } catch (fetchError) {
       setError(fetchError.message || "Something went wrong");
     } finally {
@@ -60,8 +112,7 @@ function App() {
         throw new Error(payload.detail || "Import request failed");
       }
 
-      const payload = await response.json();
-      setImportResult(payload);
+      setImportResult(await response.json());
     } catch (fetchError) {
       setError(fetchError.message || "Something went wrong");
     } finally {
@@ -85,8 +136,7 @@ function App() {
         throw new Error(payload.detail || "Parse request failed");
       }
 
-      const parsePayload = await parseResponse.json();
-      setParseResult(parsePayload);
+      setParseResult(await parseResponse.json());
 
       const summaryResponse = await fetch(
         `${API_BASE}/api/players/${encodeURIComponent(username.trim())}/parse-summary`,
@@ -133,138 +183,179 @@ function App() {
   }
 
   return (
-    <main className="container">
-      <section className="card">
-        <h1>Chess Gap Analyzer</h1>
-        <p className="subtitle">
-          Enter a Chess.com username to import, parse, and run Stockfish analysis.
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">Chess Gap</div>
+        <p className="sidebar-copy">
+          Diagnose recurring mistakes from your Chess.com games using PGN parsing and Stockfish analysis.
         </p>
 
-        <form onSubmit={fetchSummary} className="form">
-          <input
-            type="text"
-            value={username}
-            onChange={(event) => setUsername(event.target.value)}
-            placeholder="e.g. hikaru"
-            required
-          />
-          <button type="submit" disabled={loadingSummary || !username.trim()}>
-            {loadingSummary ? "Fetching..." : "Fetch Summary"}
-          </button>
-        </form>
-
-        <div className="import-controls">
-          <label htmlFor="months">Months to import</label>
-          <input
-            id="months"
-            type="number"
-            min={1}
-            max={120}
-            value={months}
-            onChange={(event) => setMonths(Number(event.target.value || 1))}
-          />
-          <button type="button" onClick={runImport} disabled={loadingImport || !username.trim()}>
-            {loadingImport ? "Importing..." : "Import Games"}
-          </button>
+        <div className="sidebar-group">
+          <p className="sidebar-label">Workflow</p>
+          <div className="step">1. Fetch profile</div>
+          <div className="step">2. Import games</div>
+          <div className="step">3. Parse moves</div>
+          <div className="step">4. Analyze positions</div>
         </div>
+      </aside>
 
-        <div className="import-controls">
-          <label htmlFor="parse-limit">Games to parse</label>
-          <input
-            id="parse-limit"
-            type="number"
-            min={1}
-            max={5000}
-            value={parseLimit}
-            onChange={(event) => setParseLimit(Number(event.target.value || 1))}
-          />
-          <button type="button" onClick={runParse} disabled={loadingParse || !username.trim()}>
-            {loadingParse ? "Parsing..." : "Parse PGNs"}
-          </button>
-        </div>
-
-        <div className="import-controls">
-          <label htmlFor="analysis-games">Games to analyze</label>
-          <input
-            id="analysis-games"
-            type="number"
-            min={1}
-            max={1000}
-            value={analysisGames}
-            onChange={(event) => setAnalysisGames(Number(event.target.value || 1))}
-          />
-          <button type="button" onClick={runAnalysis} disabled={loadingAnalysis || !username.trim()}>
-            {loadingAnalysis ? "Analyzing..." : "Run Stockfish"}
-          </button>
-        </div>
-
-        {error && <p className="error">{error}</p>}
-
-        {summary && (
-          <div className="result">
-            <h2>Player Summary</h2>
-            <p><strong>Username:</strong> {summary.username}</p>
-            <p>
-              <strong>Profile:</strong>{" "}
-              <a href={summary.url} target="_blank" rel="noreferrer">{summary.url}</a>
-            </p>
-            <p><strong>Archives found:</strong> {summary.archive_count}</p>
-            <p><strong>Latest archive:</strong> {summary.latest_archive || "N/A"}</p>
+      <main className="workspace">
+        <header className="topbar">
+          <div>
+            <h1>Analysis Workspace</h1>
+            <p>Modern chess improvement diagnostics powered by your own game history.</p>
           </div>
-        )}
+        </header>
 
-        {importResult && (
-          <div className="result">
-            <h2>Import Result</h2>
-            <p><strong>Import ID:</strong> {importResult.import_id}</p>
-            <p><strong>Archives processed:</strong> {importResult.processed_archives} / {importResult.archive_count}</p>
-            <p><strong>Games inserted:</strong> {importResult.inserted_games}</p>
-            <p><strong>Games updated:</strong> {importResult.updated_games}</p>
-          </div>
-        )}
+        <section className="panel controls-panel">
+          <form onSubmit={fetchSummary} className="username-row">
+            <input
+              type="text"
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              placeholder="Enter Chess.com username"
+              required
+            />
+            <button type="submit" disabled={loadingSummary || !hasUsername}>
+              {loadingSummary ? "Loading..." : "Fetch Profile"}
+            </button>
+          </form>
 
-        {parseResult && (
-          <div className="result">
-            <h2>Parse Result</h2>
-            <p><strong>Games parsed:</strong> {parseResult.parsed_games} / {parseResult.total_games}</p>
-            <p><strong>Failed games:</strong> {parseResult.failed_games}</p>
-            <p><strong>Moves extracted:</strong> {parseResult.total_moves}</p>
-          </div>
-        )}
+          <div className="ops-grid">
+            <div className="op-card">
+              <label htmlFor="months">Import Months</label>
+              <input
+                id="months"
+                type="number"
+                min={1}
+                max={120}
+                value={months}
+                onChange={(event) => setMonths(Number(event.target.value || 1))}
+              />
+              <button type="button" onClick={runImport} disabled={loadingImport || !hasUsername}>
+                {loadingImport ? "Importing..." : "Run Import"}
+              </button>
+            </div>
 
-        {parseSummary && (
-          <div className="result">
-            <h2>Parse Summary</h2>
-            <p><strong>Total moves in DB:</strong> {parseSummary.total_moves}</p>
-            <p><strong>Status counts:</strong> {JSON.stringify(parseSummary.parse_counts)}</p>
-          </div>
-        )}
+            <div className="op-card">
+              <label htmlFor="parse-limit">Parse Games</label>
+              <input
+                id="parse-limit"
+                type="number"
+                min={1}
+                max={5000}
+                value={parseLimit}
+                onChange={(event) => setParseLimit(Number(event.target.value || 1))}
+              />
+              <button type="button" onClick={runParse} disabled={loadingParse || !hasUsername}>
+                {loadingParse ? "Parsing..." : "Run Parse"}
+              </button>
+            </div>
 
-        {analysisResult && (
-          <div className="result">
-            <h2>Analysis Result</h2>
-            <p><strong>Moves analyzed:</strong> {analysisResult.analyzed_moves} / {analysisResult.total_moves}</p>
-            <p><strong>Moves failed:</strong> {analysisResult.failed_moves}</p>
-            <p><strong>Moves skipped:</strong> {analysisResult.skipped_moves}</p>
-            <p><strong>Depth:</strong> {analysisResult.depth}</p>
+            <div className="op-card">
+              <label htmlFor="analysis-games">Analyze Games</label>
+              <input
+                id="analysis-games"
+                type="number"
+                min={1}
+                max={1000}
+                value={analysisGames}
+                onChange={(event) => setAnalysisGames(Number(event.target.value || 1))}
+              />
+              <button
+                type="button"
+                onClick={runAnalysis}
+                disabled={loadingAnalysis || !hasUsername}
+              >
+                {loadingAnalysis ? "Analyzing..." : "Run Stockfish"}
+              </button>
+            </div>
           </div>
-        )}
 
-        {analysisSummary && (
-          <div className="result">
-            <h2>Analysis Summary</h2>
-            <p><strong>Analysis status counts:</strong> {JSON.stringify(analysisSummary.analysis_counts)}</p>
-            <p><strong>Move classifications:</strong> {JSON.stringify(analysisSummary.classification_counts)}</p>
-            <p>
-              <strong>Average CPL:</strong>{" "}
-              {analysisSummary.average_centipawn_loss === null
-                ? "N/A"
-                : analysisSummary.average_centipawn_loss.toFixed(2)}
-            </p>
-          </div>
-        )}
-      </section>
-    </main>
+          {error && <div className="error-banner">{error}</div>}
+        </section>
+
+        <section className="results-grid">
+          <article className="panel">
+            <h2>Profile</h2>
+            {summary ? (
+              <>
+                <StatRow label="Username" value={summary.username} />
+                <StatRow label="Archives" value={summary.archive_count} />
+                <StatRow label="Latest Archive" value={summary.latest_archive || "N/A"} />
+                {summary.url && (
+                  <a className="text-link" href={summary.url} target="_blank" rel="noreferrer">
+                    Open Chess.com Profile
+                  </a>
+                )}
+              </>
+            ) : (
+              <p className="empty">No profile loaded.</p>
+            )}
+          </article>
+
+          <article className="panel">
+            <h2>Import</h2>
+            {importResult ? (
+              <>
+                <StatRow label="Import ID" value={importResult.import_id} />
+                <StatRow
+                  label="Archives Processed"
+                  value={`${importResult.processed_archives} / ${importResult.archive_count}`}
+                />
+                <StatRow label="Inserted" value={importResult.inserted_games} />
+                <StatRow label="Updated" value={importResult.updated_games} />
+              </>
+            ) : (
+              <p className="empty">Run import to populate game data.</p>
+            )}
+          </article>
+
+          <article className="panel">
+            <h2>Parse</h2>
+            {parseResult ? (
+              <>
+                <StatRow label="Games Parsed" value={`${parseResult.parsed_games} / ${parseResult.total_games}`} />
+                <StatRow label="Failed" value={parseResult.failed_games} />
+                <StatRow label="Moves Extracted" value={parseResult.total_moves} />
+                {parseSummary && (
+                  <StatRow label="Total Stored Moves" value={parseSummary.total_moves} />
+                )}
+              </>
+            ) : (
+              <p className="empty">Run PGN parsing to generate move records.</p>
+            )}
+          </article>
+
+          <article className="panel">
+            <h2>Engine Analysis</h2>
+            {analysisResult ? (
+              <>
+                <StatRow
+                  label="Moves Analyzed"
+                  value={`${analysisResult.analyzed_moves} / ${analysisResult.total_moves}`}
+                />
+                <StatRow label="Failed" value={analysisResult.failed_moves} />
+                <StatRow label="Skipped" value={analysisResult.skipped_moves} />
+                <StatRow label="Depth" value={analysisResult.depth} />
+                {analysisSummary && (
+                  <StatRow
+                    label="Avg CPL"
+                    value={
+                      analysisSummary.average_centipawn_loss === null
+                        ? "N/A"
+                        : analysisSummary.average_centipawn_loss.toFixed(2)
+                    }
+                  />
+                )}
+              </>
+            ) : (
+              <p className="empty">Run Stockfish analysis to score move quality.</p>
+            )}
+          </article>
+        </section>
+      </main>
+    </div>
   );
 }
 

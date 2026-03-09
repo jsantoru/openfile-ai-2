@@ -4,7 +4,7 @@ import time
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import func, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -149,6 +149,110 @@ async def get_import_status(import_id: int, db: AsyncSession = Depends(get_db)) 
         "started_at": job.started_at.isoformat() if job.started_at else None,
         "completed_at": job.completed_at.isoformat() if job.completed_at else None,
         "error": job.error,
+    }
+
+
+@app.get("/api/players/{username}/snapshot")
+async def player_snapshot(username: str, db: AsyncSession = Depends(get_db)) -> dict:
+    normalized = username.lower()
+    player_result = await db.execute(select(Player).where(Player.chesscom_username == normalized))
+    player = player_result.scalar_one_or_none()
+    if player is None:
+        raise HTTPException(status_code=404, detail="Player not found in database")
+
+    game_count_result = await db.execute(select(func.count(Game.id)).where(Game.player_id == player.id))
+    game_count = game_count_result.scalar_one() or 0
+
+    latest_game_result = await db.execute(
+        select(Game.played_at).where(Game.player_id == player.id).order_by(desc(Game.played_at)).limit(1)
+    )
+    latest_game_played_at = latest_game_result.scalar_one_or_none()
+
+    last_import_result = await db.execute(
+        select(ImportJob).where(ImportJob.player_id == player.id).order_by(desc(ImportJob.id)).limit(1)
+    )
+    last_import = last_import_result.scalar_one_or_none()
+
+    parse_counts_result = await db.execute(
+        select(Game.parse_status, func.count(Game.id)).where(Game.player_id == player.id).group_by(Game.parse_status)
+    )
+    parse_counts = {status or "unknown": count for status, count in parse_counts_result.all()}
+
+    total_moves_result = await db.execute(
+        select(func.count(Move.id)).join(Game, Move.game_id == Game.id).where(Game.player_id == player.id)
+    )
+    total_moves = total_moves_result.scalar_one() or 0
+
+    analysis_counts_result = await db.execute(
+        select(Move.analysis_status, func.count(Move.id))
+        .join(Game, Move.game_id == Game.id)
+        .where(Game.player_id == player.id)
+        .group_by(Move.analysis_status)
+    )
+    analysis_counts = {status or "unknown": count for status, count in analysis_counts_result.all()}
+
+    classification_result = await db.execute(
+        select(EngineAnalysis.classification, func.count(EngineAnalysis.id))
+        .join(Move, EngineAnalysis.move_id == Move.id)
+        .join(Game, Move.game_id == Game.id)
+        .where(Game.player_id == player.id)
+        .group_by(EngineAnalysis.classification)
+    )
+    classification_counts = {name: count for name, count in classification_result.all()}
+
+    avg_cpl_result = await db.execute(
+        select(func.avg(EngineAnalysis.centipawn_loss))
+        .join(Move, EngineAnalysis.move_id == Move.id)
+        .join(Game, Move.game_id == Game.id)
+        .where(Game.player_id == player.id)
+    )
+    avg_cpl = avg_cpl_result.scalar_one()
+
+    return {
+        "summary": {
+            "username": player.chesscom_username,
+            "url": player.profile_url,
+            "followers": player.followers,
+            "country": player.country,
+            "joined": player.joined_at_unix,
+            "last_online": player.last_online_unix,
+            "archive_count": game_count,
+            "latest_archive": latest_game_played_at.isoformat() if latest_game_played_at else None,
+        },
+        "import_result": {
+            "import_id": last_import.id,
+            "archive_count": last_import.archive_count,
+            "processed_archives": last_import.processed_archives,
+            "inserted_games": last_import.inserted_games,
+            "updated_games": last_import.updated_games,
+            "status": last_import.status,
+        }
+        if last_import
+        else None,
+        "parse_result": {
+            "total_games": sum(parse_counts.values()),
+            "parsed_games": parse_counts.get("completed", 0),
+            "failed_games": parse_counts.get("failed", 0),
+            "total_moves": total_moves,
+        },
+        "parse_summary": {
+            "username": player.chesscom_username,
+            "parse_counts": parse_counts,
+            "total_moves": total_moves,
+        },
+        "analysis_result": {
+            "total_moves": total_moves,
+            "analyzed_moves": analysis_counts.get("completed", 0),
+            "failed_moves": analysis_counts.get("failed", 0),
+            "skipped_moves": analysis_counts.get("skipped", 0),
+            "depth": settings.stockfish_depth,
+        },
+        "analysis_summary": {
+            "username": player.chesscom_username,
+            "analysis_counts": analysis_counts,
+            "classification_counts": classification_counts,
+            "average_centipawn_loss": float(avg_cpl) if avg_cpl is not None else None,
+        },
     }
 
 
